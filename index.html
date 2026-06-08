@@ -1,0 +1,1274 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Re:CHRONO - CORE PANEL DRIVE -</title>
+    <style>
+        * { select-index: none; -webkit-tap-highlight-color: transparent; }
+        body {
+            margin: 0;
+            background-color: #010103;
+            color: #fff;
+            font-family: 'Segoe UI', Roboto, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+            user-select: none;
+        }
+        .hud {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            width: 100%;
+            max-width: 950px;
+            padding: 5px 15px;
+            box-sizing: border-box;
+        }
+        .status-container { display: flex; flex-direction: column; gap: 2px; }
+        .status-text {
+            font-size: 14px;
+            font-weight: 900;
+            color: #00f0ff;
+            letter-spacing: 2px;
+            text-shadow: 0 0 8px rgba(0, 240, 255, 0.4);
+        }
+        #rank {
+            font-size: 46px;
+            font-weight: 900;
+            font-style: italic;
+            font-family: 'Impact', sans-serif;
+            line-height: 1;
+            text-shadow: 0 0 10px currentColor;
+        }
+        #gameContainer {
+            position: relative;
+            width: 100%;
+            max-width: 950px;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            background: #010105;
+            border: 3px solid #00f0ff;
+            box-shadow: 0 0 40px rgba(0, 240, 255, 0.15);
+            border-radius: 16px;
+            touch-action: none;
+        }
+        .touch-controls {
+            display: flex;
+            justify-content: space-between;
+            width: 100%;
+            max-width: 950px;
+            margin-top: 10px;
+            padding: 0 20px;
+            box-sizing: border-box;
+        }
+        .btn-group { display: flex; gap: 14px; }
+        .t-btn {
+            width: 68px;
+            height: 68px;
+            background: rgba(8, 8, 28, 0.7);
+            border: 2px solid rgba(0, 240, 255, 0.35);
+            border-radius: 50%;
+            color: #00f0ff;
+            font-size: 24px;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            touch-action: none;
+            transition: border-color 0.1s, transform 0.05s;
+        }
+        .t-btn:active {
+            background: rgba(0, 240, 255, 0.3);
+            border-color: #00f0ff;
+            transform: scale(0.9);
+        }
+        #btn-atk { border-color: rgba(255, 0, 85, 0.4); color: #ff0055; }
+        #btn-atk:active { background: rgba(255, 0, 85, 0.3); border-color: #ff0055; }
+        #btn-beam { border-color: rgba(255, 215, 0, 0.4); color: #ffd700; }
+        #btn-beam:active { background: rgba(255, 215, 0, 0.3); border-color: #ffd700; }
+        #btn-time { border-color: rgba(187, 0, 255, 0.4); color: #bc00ff; }
+        #btn-time:active { background: rgba(187, 0, 255, 0.3); border-color: #bc00ff; }
+    </style>
+</head>
+<body>
+
+    <div class="hud">
+        <div class="status-container">
+            <div class="status-text"><span id="phase-title">PHASE 1</span> <span id="mode-badge" style="margin-left:10px; font-weight:900;"></span></div>
+            <div class="status-text" style="color: #ffcc00; font-size:12px;">SCORE: <span id="score">0</span> | COMBO: <span id="combo">0</span> <span id="combo-multiplier"></span></div>
+        </div>
+        <div id="rank">D</div>
+    </div>
+    
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="950" height="400"></canvas>
+    </div>
+
+    <div class="touch-controls">
+        <div class="btn-group">
+            <div class="t-btn" id="btn-left">←</div>
+            <div class="t-btn" id="btn-right">→</div>
+        </div>
+        <div class="btn-group">
+            <div class="t-btn" id="btn-jump">↑</div>
+            <div class="t-btn" id="btn-atk">斬</div>
+            <div class="t-btn" id="btn-beam">砲</div>
+            <div class="t-btn" id="btn-time">時</div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const scoreEl = document.getElementById("score");
+        const comboEl = document.getElementById("combo");
+        const rankEl = document.getElementById("rank");
+        const modeBadge = document.getElementById("mode-badge");
+        const phaseTitleEl = document.getElementById("phase-title");
+        const comboMulEl = document.getElementById("combo-multiplier");
+
+        // ゲーム状態管理
+        let gameState = "TITLE"; 
+        let gameMode = "NORMAL"; 
+        let selectedStars = 1;   
+        
+        // ステージ解放記録
+        let unlockedStars = { "NORMAL": 1, "EVOLUTION": 1, "OVERDRIVE": 1, "INFINITY": 1 };
+        let isLabUnlocked = false; 
+
+        let globalTimer = 0;
+        let gameOverTimer = 0; 
+        let beamFlashTimer = 0; 
+        let slashGlitchTimer = 0; 
+        let bossUltimateFlashTimer = 0; 
+        
+        let currentPhase = 1;
+        let phaseKills = 0;
+        let killsNeeded = 15;
+        
+        let score = 0;
+        let combo = 0;
+        let maxComboInSession = 0; 
+        let comboTimer = 0;
+        const MAX_COMBO_TIMER = 140;
+        let screenShake = 0;
+        let hitStopTimer = 0;
+        let timeStopTimer = 0; 
+        let maxTimeStopDuration = 180; 
+        
+        // クリア統計
+        let statTotalDamage = 0;
+        let statStartTime = 0;
+        let statClearTimeText = "0.0";
+
+        // ハクスラ・デッキ構築
+        let playerDeck = []; 
+        let rewardOptions = []; 
+        let temporarySelectedChip = null; 
+
+        // ラボ（合成）用選択ワーク
+        let labSelectedIdx1 = -1;
+        let labSelectedIdx2 = -1;
+        let labNoticeText = "合成するコアを2枚選択してください。";
+        let labNoticeColor = "#aaa";
+
+        const CHIP_TYPES = [
+            { id: "ATK", name: "攻撃力UP", desc: "斬撃と特大砲の威力上昇" },
+            { id: "HP", name: "最大HP増強", desc: "耐久力を強化する" },
+            { id: "E_GEN", name: "エネ生成効率", desc: "時間経過のエネ回復量UP" },
+            { id: "C_TIME", name: "コンボ維持延長", desc: "コンボ猶予時間が伸びる" },
+            { id: "CRIT", name: "クリティカル率", desc: "確率でダメージがさらに倍" },
+            { id: "SPD", name: "機動力強化", desc: "プレイヤーの移動速度上昇" },
+            { id: "T_STASIS", name: "時空凍結延長", desc: "時間停止の持続時間が延長" },
+            { id: "SHIELD", name: "ダメージ軽減", desc: "受けるダメージを抑える" },
+            { id: "DRONE_A", name: "連装ドローン砲", desc: "ドローンレーザーの速度UP" },
+            { id: "REGEN", name: "撃破時エネ回復", desc: "敵を倒した時に即エネ回復" }
+        ];
+
+        // 呪い（バグ）のバリエーション定義
+        const BUG_VARIANTS = {
+            ECLIPSE:  { tag: "ECLIPSE",  name: "[BUG: ECLIPSE]",  desc: "破壊の呪い: 攻撃力超極大UP / 被ダメージ1.5倍" },
+            OVERHEAT: { tag: "OVERHEAT", name: "[BUG: OVERHEAT]", desc: "暴走の呪い: エネ効率3倍 / 最大HPが30%減少" },
+            PARALYSIS:{ tag: "PARALYSIS",name: "[BUG: PARALYSIS]",desc: "停滞の呪い: 時空凍結2倍 / 移動速度30%低下" },
+            CHAOS:    { tag: "CHAOS",    name: "[BUG: CHAOS]",    desc: "混沌の呪い: クリティカル率大幅UP / ボス大技周期超加速" }
+        };
+
+        // 通常バフ値 ＆ 呪い専用カウンター
+        let buffs = { ATK: 0, HP: 0, E_GEN: 0, C_TIME: 0, CRIT: 0, SPD: 0, T_STASIS: 0, SHIELD: 0, DRONE_A: 0, REGEN: 0 };
+        let bugCounts = { ECLIPSE: 0, OVERHEAT: 0, PARALYSIS: 0, CHAOS: 0 };
+
+        let keys = {};
+        let touchKeys = { left: false, right: false };
+        let particles = [];
+        let enemies = [];
+        let playerBeams = [];
+        let numbers = [];
+        let boss = null;
+        let activeButtons = [];
+        let bossSpawned = false;
+
+        const player = {
+            x: 120, y: 320, width: 26, height: 50,
+            vx: 0, vy: 0, speed: 8.5, jumpForce: 14.5,
+            jumpCount: 0, maxJumps: 2,
+            isAttacking: false, attackTimer: 0, attackCooldown: 0,
+            isFiringBeam: false, beamTimer: 0, beamCooldown: 0,
+            direction: "right", shadows: [], hp: 200, maxHp: 200,
+            energy: 100, maxEnergy: 100,
+            drone: { x: 90, y: 300, targetX: 90, targetY: 300 }
+        };
+
+        // キー入力
+        window.addEventListener("keydown", e => {
+            keys[e.code] = true;
+            if (gameState === "PLAYING" && hitStopTimer <= 0) {
+                if (e.code === "ArrowUp" || e.code === "KeyW") triggerJump();
+                if (e.code === "KeyX") triggerBeam();
+                if (e.code === "Space") triggerAttack();
+                if (e.code === "KeyC") triggerTimeStop(); 
+            }
+            if (["Space", "ArrowUp", "ArrowDown", "KeyX", "KeyW", "KeyC"].includes(e.code)) e.preventDefault();
+        });
+        window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+        function bindTouch(id, action) {
+            const btn = document.getElementById(id);
+            btn.addEventListener("touchstart", (e) => {
+                e.preventDefault();
+                if (gameState !== "PLAYING" || hitStopTimer > 0) return;
+                if (action === "left") touchKeys.left = true;
+                if (action === "right") touchKeys.right = true;
+                if (action === "jump") triggerJump();
+                if (action === "atk") triggerAttack();
+                if (action === "beam") triggerBeam();
+                if (action === "time") triggerTimeStop();
+            }, { passive: false });
+            btn.addEventListener("touchend", (e) => {
+                e.preventDefault();
+                if (action === "left") touchKeys.left = false;
+                if (action === "right") touchKeys.right = false;
+            }, { passive: false });
+        }
+        bindTouch("btn-left", "left");
+        bindTouch("btn-right", "right");
+        bindTouch("btn-jump", "jump");
+        bindTouch("btn-atk", "atk");
+        bindTouch("btn-beam", "beam");
+        bindTouch("btn-time", "time");
+
+        // 確実な座標取得と多重反応防止 (pointerdown)
+        function handleInteraction(clientX, clientY) {
+            const rect = canvas.getBoundingClientRect();
+            const clickX = (clientX - rect.left) * (canvas.width / rect.width);
+            const clickY = (clientY - rect.top) * (canvas.height / rect.height);
+            
+            for (let i = 0; i < activeButtons.length; i++) {
+                const btn = activeButtons[i];
+                if (clickX >= btn.x && clickX <= btn.x + btn.w && clickY >= btn.y && clickY <= btn.y + btn.h) {
+                    btn.onClick();
+                    break; 
+                }
+            }
+        }
+
+        canvas.addEventListener("pointerdown", e => {
+            e.preventDefault();
+            handleInteraction(e.clientX, e.clientY);
+        });
+
+        // デッキ内のバフ＆呪いカウンターの更新
+        function updateDeckBuffs() {
+            buffs = { ATK: 0, HP: 0, E_GEN: 0, C_TIME: 0, CRIT: 0, SPD: 0, T_STASIS: 0, SHIELD: 0, DRONE_A: 0, REGEN: 0 };
+            bugCounts = { ECLIPSE: 0, OVERHEAT: 0, PARALYSIS: 0, CHAOS: 0 };
+
+            playerDeck.forEach(chip => { 
+                buffs[chip.id] += chip.value; 
+                if(chip.isBug && chip.bugType) {
+                    bugCounts[chip.bugType]++;
+                }
+            });
+        }
+
+        function triggerJump() {
+            if (player.jumpCount < player.maxJumps) {
+                player.vy = -player.jumpForce;
+                player.jumpCount++;
+                screenShake = 6;
+                createParticles(player.x + player.width/2, player.y + player.height, "#00f0ff", 10, 4, 2);
+            }
+        }
+
+        function triggerAttack() {
+            if (player.attackCooldown <= 0 && !player.isFiringBeam) {
+                player.isAttacking = true;
+                player.attackTimer = 10;
+                player.attackCooldown = 13;
+                player.vx = player.direction === "right" ? 9.5 : -9.5;
+                slashGlitchTimer = 5; 
+                screenShake = 12;
+                triggerDroneLaser();
+            }
+        }
+
+        function triggerBeam() {
+            let requiredEnergy = 55; 
+            if (player.energy >= requiredEnergy && !player.isAttacking && player.beamCooldown <= 0) {
+                player.energy -= requiredEnergy;
+                player.isFiringBeam = true;
+                player.beamTimer = 22;
+                player.beamCooldown = 25;
+                screenShake = 24;
+                beamFlashTimer = 4; 
+                
+                playerBeams.push({
+                    x: player.direction === "right" ? player.x + player.width : player.x - 60,
+                    y: player.y + 12,
+                    vx: player.direction === "right" ? 22 : -22,
+                    width: 75, height: 24, pulse: 0, isDroneLaser: false,
+                    hasHitBoss: false
+                });
+                createParticles(player.x + (player.direction === "right" ? player.width : 0), player.y + 22, "#ffd700", 35, 6, 6);
+                triggerDroneLaser(true);
+            }
+        }
+
+        function triggerDroneLaser(isHeavy = false) {
+            let spd = 24 + (buffs.DRONE_A * 0.2);
+            playerBeams.push({
+                x: player.drone.x, y: player.drone.y,
+                vx: player.direction === "right" ? spd : -spd,
+                width: isHeavy ? 45 : 30, height: isHeavy ? 10 : 5,
+                pulse: 0, isDroneLaser: true
+            });
+        }
+
+        function triggerTimeStop() {
+            if (player.energy >= 99 && timeStopTimer <= 0) {
+                player.energy = 0;
+                // [BUG: PARALYSIS] がある場合、停止時間が1枚につき2倍、3倍と爆増
+                let durationMult = 1 + bugCounts.PARALYSIS * 1.0;
+                maxTimeStopDuration = (180 + (buffs.T_STASIS * 3)) * durationMult;
+                
+                timeStopTimer = maxTimeStopDuration; 
+                screenShake = 35;
+                beamFlashTimer = 6; 
+                popNumber(canvas.width / 2, 150, "CHRONO STASIS !!", "#bc00ff", true);
+                createParticles(player.x, player.y, "#bc00ff", 40, 6, 10);
+            }
+        }
+
+        function generateRewards() {
+            rewardOptions = [];
+            let isHighDifficulty = (gameMode === "OVERDRIVE" || gameMode === "INFINITY");
+            
+            for(let i=0; i<3; i++) {
+                let typeObj = CHIP_TYPES[Math.floor(Math.random() * CHIP_TYPES.length)];
+                let isGold = false;
+                let value = 5;
+
+                if (isHighDifficulty && Math.random() < (gameMode === "INFINITY" ? 0.08 : 0.04)) {
+                    isGold = true;
+                    value = 100 + Math.floor(Math.random() * 21) * 5; 
+                } else {
+                    let minStep = 1 + selectedStars; 
+                    let maxStep = 5 + selectedStars * 2;
+                    if (isHighDifficulty) { minStep += 3; maxStep += 4; }
+                    let step = minStep + Math.floor(Math.random() * (maxStep - minStep + 1));
+                    step = Math.min(10, Math.max(1, step)); 
+                    value = step * 5;
+                }
+
+                rewardOptions.push({ id: typeObj.id, name: typeObj.name, desc: typeObj.desc, value: value, isGold: isGold, isBug: false, bugType: null });
+            }
+        }
+
+        function getModeHpMultiplier() {
+            let baseMult = 3; 
+            if (gameMode === "EVOLUTION") return baseMult * 2;
+            if (gameMode === "OVERDRIVE") return baseMult * 3;
+            if (gameMode === "INFINITY") return baseMult * 4;
+            return baseMult * 1; 
+        }
+
+        function startGame() {
+            updateDeckBuffs();
+            score = 0; combo = 0; maxComboInSession = 0; comboTimer = 0; hitStopTimer = 0; globalTimer = 0; timeStopTimer = 0; gameOverTimer = 0; beamFlashTimer = 0; slashGlitchTimer = 0; bossUltimateFlashTimer = 0;
+            currentPhase = 1; phaseKills = 0; boss = null; bossSpawned = false;
+            enemies = []; particles = []; playerBeams = []; numbers = [];
+            
+            killsNeeded = 10 + selectedStars * 5;
+            statTotalDamage = 0;
+            statStartTime = Date.now();
+
+            player.x = 120; player.y = 320; player.vx = 0; player.vy = 0;
+            
+            // [BUG: OVERHEAT] のデメリット適用: 1枚につき最大HPが30%減少
+            let hpPenaltyFactor = Math.max(0.1, 1 - (bugCounts.OVERHEAT * 0.30));
+            player.maxHp = Math.floor((200 + buffs.HP) * hpPenaltyFactor); 
+            player.hp = player.maxHp;
+
+            // [BUG: PARALYSIS] のデメリット適用: 1枚につき速度30%低下
+            let spdPenaltyFactor = Math.max(0.2, 1 - (bugCounts.PARALYSIS * 0.30));
+            player.speed = (8.5 + (buffs.SPD * 0.1)) * spdPenaltyFactor;
+            
+            player.energy = 100; player.jumpCount = 0; player.shadows = [];
+            player.drone.x = 90; player.drone.y = 300;
+            
+            scoreEl.innerText = score; comboEl.innerText = combo;
+            phaseTitleEl.innerText = "PHASE 1";
+            
+            let modeStr = "■ " + gameMode;
+            if(gameMode === "EVOLUTION") { modeBadge.style.color = "#bc00ff"; canvas.style.borderColor = "#bc00ff"; }
+            else if(gameMode === "OVERDRIVE") { modeBadge.style.color = "#ff5500"; canvas.style.borderColor = "#ff5500"; }
+            else if(gameMode === "INFINITY") { modeBadge.style.color = "#ffd700"; canvas.style.borderColor = "#ffd700"; }
+            else { modeBadge.style.color = "#00f0ff"; canvas.style.borderColor = "#00f0ff"; }
+            modeBadge.innerText = `${modeStr} (★${selectedStars})`;
+
+            updateRank();
+            gameState = "PLAYING";
+        }
+
+        function createParticles(x, y, color, count = 10, maxSize = 3, speedRange = 6) {
+            for(let i=0; i<count; i++) {
+                particles.push({
+                    x: x, y: y,
+                    vx: (Math.random() - 0.5) * speedRange, vy: (Math.random() - 0.5) * speedRange,
+                    size: Math.random() * maxSize + 1, life: 15 + Math.random()*15, color: color
+                });
+            }
+        }
+
+        function popNumber(x, y, text, color, isCrit = false) {
+            numbers.push({ x: x, y: y, text: text, color: color, isCrit: isCrit, life: 35, vy: -2.5 - Math.random()*2 });
+        }
+
+        function updateRank() {
+            let rankStr = "D"; let rankColor = "#ffffff";
+            let checkVal = Math.max(combo, maxComboInSession);
+            if (checkVal >= 80) { rankStr = "SSS"; rankColor = "#ff0055"; }
+            else if (checkVal >= 50) { rankStr = "SS"; rankColor = "#ff5500"; }
+            else if (checkVal >= 30) { rankStr = "S"; rankColor = "#ffd700"; }
+            else if (checkVal >= 15) { rankStr = "A"; rankColor = "#cc00ff"; }
+            else if (checkVal >= 5) { rankStr = "B"; rankColor = "#00f0ff"; }
+            
+            if(rankEl.innerText !== rankStr) {
+                rankEl.innerText = rankStr; rankEl.style.color = rankColor;
+                rankEl.style.transform = "scale(1.3)";
+                setTimeout(() => rankEl.style.transform = "scale(1)", 120);
+            }
+            comboMulEl.innerText = combo > 0 ? `[x${(1 + combo * 0.04).toFixed(2)}]` : "";
+        }
+
+        function spawnSingleEnemy() {
+            let randType = Math.random();
+            let startY = 282; 
+            let spdX = 3.2 + Math.random()*2 + (selectedStars * 0.5); 
+            let spdY = 0; 
+            let pType = "STRAIGHT";
+            
+            let modeMult = getModeHpMultiplier();
+            let hp = 1 * modeMult; 
+            let width = 26;
+            let height = 48;
+
+            if (gameMode === "INFINITY" && randType < 0.07) {
+                pType = "APOCALYPSE"; 
+                startY = 240; width = 55; height = 90;
+                hp = (280 + selectedStars * 70) * modeMult;
+                spdX *= 0.35;
+            } else if ((gameMode === "OVERDRIVE" || gameMode === "INFINITY") && randType > 0.07 && randType < 0.16) {
+                pType = "FORTRESS"; 
+                startY = 250; width = 48; height = 80;
+                hp = (130 + selectedStars * 40) * modeMult;
+                spdX *= 0.45;
+            } else if (gameMode !== "NORMAL" && randType > 0.16 && randType < 0.28) {
+                pType = "HEAVY_V2"; 
+                startY = 265; width = 42; height = 65;
+                hp = (70 + selectedStars * 25) * modeMult;
+                spdX *= 0.55;
+            } else if (randType >= 0.28 && randType < 0.42) {
+                pType = "HEAVY"; 
+                startY = 265; width = 42; height = 65;
+                hp = (35 + selectedStars * 15) * modeMult; 
+                spdX *= 0.6; 
+            } else if (randType > 0.82) { 
+                pType = "DASH"; startY = 282; spdX *= 1.4; 
+            } else if (randType > 0.68) { 
+                pType = "DROP"; startY = -20; spdY = 3.5 + (selectedStars * 0.4); 
+            } else if (randType > 0.52) { 
+                pType = "FLOAT"; startY = 100 + Math.random()*50; 
+            }
+
+            enemies.push({ 
+                x: canvas.width + 30, y: startY, 
+                width: width, height: height, 
+                speedX: spdX, speedY: spdY, 
+                pattern: pType, hp: hp, maxHp: hp,
+                seed: Math.random() * 100 
+            });
+        }
+
+        function handleRewardSelection(selectedChip) {
+            if (playerDeck.length < 10) {
+                playerDeck.push(selectedChip);
+                updateDeckBuffs();
+                gameState = "TITLE";
+            } else {
+                temporarySelectedChip = selectedChip;
+                gameState = "EXCHANGING";
+            }
+        }
+
+        function executeLabFusion() {
+            if(labSelectedIdx1 === -1 || labSelectedIdx2 === -1) return;
+            
+            let c1 = playerDeck[labSelectedIdx1];
+            let c2 = playerDeck[labSelectedIdx2];
+            
+            let nextId = c1.id; 
+            let baseType = CHIP_TYPES.find(t => t.id === nextId);
+            let nextValue = c1.value + c2.value;
+            let isGold = c1.isGold || c2.isGold;
+            let isBug = false;
+            let bugType = null;
+            let finalName = baseType.name;
+            let finalDesc = baseType.desc;
+
+            // ★呪いカードの発生確率20%
+            if (Math.random() < 0.20) {
+                isBug = true;
+                // 4つの呪いバリエーションからランダム抽選
+                let keys = Object.keys(BUG_VARIANTS);
+                let chosenVariant = BUG_VARIANTS[keys[Math.floor(Math.random() * keys.length)]];
+                bugType = chosenVariant.tag;
+                finalName = chosenVariant.name;
+                finalDesc = chosenVariant.desc;
+                
+                // メリットのブースト効果
+                nextValue = Math.floor(nextValue * 1.6); 
+            }
+
+            let fusedChip = {
+                id: nextId,
+                name: finalName,
+                desc: finalDesc,
+                value: nextValue,
+                isGold: isGold,
+                isBug: isBug,
+                bugType: bugType
+            };
+
+            let maxIdx = Math.max(labSelectedIdx1, labSelectedIdx2);
+            let minIdx = Math.min(labSelectedIdx1, labSelectedIdx2);
+            playerDeck.splice(maxIdx, 1);
+            playerDeck.splice(minIdx, 1);
+
+            playerDeck.push(fusedChip);
+            updateDeckBuffs();
+
+            labSelectedIdx1 = -1;
+            labSelectedIdx2 = -1;
+            if (isBug) {
+                labNoticeText = `⚠️警告!! 量子異変：${fusedChip.name} が誕生しました！`;
+                labNoticeColor = "#ff0055";
+            } else {
+                labNoticeText = `融合成功！ [${fusedChip.name} +${fusedChip.value}%] が生成されました。`;
+                labNoticeColor = "#00f0ff";
+            }
+        }
+
+        function loop() {
+            globalTimer++;
+            activeButtons = [];
+
+            if (beamFlashTimer > 0) beamFlashTimer--;
+            if (slashGlitchTimer > 0) slashGlitchTimer--;
+            if (bossUltimateFlashTimer > 0) bossUltimateFlashTimer--;
+
+            if (gameState === "TITLE") {
+                let modes = ["NORMAL", "EVOLUTION", "OVERDRIVE", "INFINITY"];
+                modes.forEach((m, idx) => {
+                    activeButtons.push({ x: 50 + idx * 220, y: 90, w: 200, h: 36, onClick: () => { gameMode = m; } });
+                });
+                for(let s=1; s<=5; s++) {
+                    let maxAllowed = unlockedStars[gameMode] || 1;
+                    if (s <= maxAllowed) {
+                        activeButtons.push({ x: 320 + (s-1) * 65, y: 170, w: 50, h: 32, onClick: () => { selectedStars = s; } });
+                    }
+                }
+                activeButtons.push({ x: canvas.width/2 - 260, y: 230, w: 240, h: 42, onClick: () => { startGame(); } });
+                activeButtons.push({ x: canvas.width/2 + 20, y: 230, w: 240, h: 42, onClick: () => { gameState = "DECK_VIEW"; } });
+                
+                if (isLabUnlocked) {
+                    activeButtons.push({ x: canvas.width/2 - 180, y: 282, w: 360, h: 36, onClick: () => { gameState = "LAB_ROOM"; labSelectedIdx1 = -1; labSelectedIdx2 = -1; labNoticeText = "融合させるコアパネルを2つ選択してください。"; labNoticeColor = "#aaa"; } });
+                }
+            } 
+            else if (gameState === "DECK_VIEW") {
+                activeButtons.push({ x: canvas.width/2 - 100, y: 335, w: 200, h: 34, onClick: () => { gameState = "TITLE"; } });
+                playerDeck.forEach((chip, idx) => {
+                    let row = Math.floor(idx / 5); let col = idx % 5;
+                    activeButtons.push({
+                        x: 110 + col * 150 + 105, y: 85 + row * 85 + 5, w: 18, h: 18,
+                        onClick: () => { playerDeck.splice(idx, 1); updateDeckBuffs(); }
+                    });
+                });
+            }
+            else if (gameState === "LAB_ROOM") {
+                activeButtons.push({ x: canvas.width/2 - 220, y: 340, w: 200, h: 34, onClick: () => { gameState = "TITLE"; } });
+                activeButtons.push({ x: canvas.width/2 + 20, y: 340, w: 200, h: 34, onClick: () => { executeLabFusion(); } });
+                
+                playerDeck.forEach((chip, idx) => {
+                    let row = Math.floor(idx / 5); let col = idx % 5;
+                    activeButtons.push({
+                        x: 110 + col * 150, y: 85 + row * 85, w: 130, h: 70,
+                        onClick: () => {
+                            if (labSelectedIdx1 === idx) { labSelectedIdx1 = -1; }
+                            else if (labSelectedIdx2 === idx) { labSelectedIdx2 = -1; }
+                            else if (labSelectedIdx1 === -1) { labSelectedIdx1 = idx; }
+                            else if (labSelectedIdx2 === -1) { 
+                                if(playerDeck[labSelectedIdx1].id === playerDeck[idx].id) {
+                                    labSelectedIdx2 = idx; 
+                                } else {
+                                    labNoticeText = "❌ 異なる効果のコアは融合できません！";
+                                    labNoticeColor = "#ff0055";
+                                }
+                            }
+                        }
+                    });
+                });
+            }
+            else if (gameState === "REWARD") {
+                rewardOptions.forEach((opt, idx) => {
+                    activeButtons.push({ x: 100 + idx * 270, y: 110, w: 230, h: 150, onClick: () => { handleRewardSelection(opt); } });
+                });
+                activeButtons.push({ x: canvas.width/2 - 100, y: 310, w: 200, h: 35, onClick: () => { gameState = "TITLE"; } });
+            }
+            else if (gameState === "EXCHANGING") {
+                playerDeck.forEach((chip, idx) => {
+                    let row = Math.floor(idx / 5); let col = idx % 5;
+                    activeButtons.push({
+                        x: 110 + col * 150, y: 110 + row * 85, w: 130, h: 70,
+                        onClick: () => {
+                            playerDeck[idx] = temporarySelectedChip;
+                            temporarySelectedChip = null;
+                            updateDeckBuffs();
+                            gameState = "TITLE";
+                        }
+                    });
+                });
+                activeButtons.push({ x: canvas.width/2 - 100, y: 320, w: 200, h: 35, onClick: () => { temporarySelectedChip = null; gameState = "TITLE"; } });
+            }
+            else if (gameState === "CLEAR") {
+                activeButtons.push({ x: canvas.width / 2 - 110, y: 300, w: 220, h: 42, onClick: () => { gameState = "REWARD"; } });
+            }
+            else if (gameState === "GAMEOVER") {
+                if (gameOverTimer > 40) {
+                    activeButtons.push({ x: canvas.width / 2 - 110, y: 320, w: 220, h: 42, onClick: () => { gameState = "TITLE"; } });
+                }
+            }
+
+            if (hitStopTimer > 0) {
+                hitStopTimer--;
+                ctx.save();
+                if (screenShake > 0) ctx.translate((Math.random() - 0.5) * screenShake, (Math.random() - 0.5) * screenShake);
+                render(); ctx.restore();
+                requestAnimationFrame(loop);
+                return;
+            }
+
+            if (screenShake > 0) screenShake *= 0.88;
+
+            if (gameState === "PLAYING" || gameState === "GAMEOVER") {
+                if (gameState === "PLAYING") {
+                    if (timeStopTimer > 0) timeStopTimer--;
+
+                    // [BUG: OVERHEAT] のメリット適用: エネ生成スピードが1枚ごとに+200%（3倍）
+                    let eGenBoost = 1 + (bugCounts.OVERHEAT * 2.0);
+                    let baseRegen = (0.35 + (buffs.E_GEN * 0.01)) * eGenBoost;
+                    
+                    if (player.energy < player.maxEnergy && timeStopTimer <= 0) player.energy += baseRegen;
+                    if (player.attackCooldown > 0) player.attackCooldown--;
+                    if (player.beamCooldown > 0) player.beamCooldown--;
+
+                    let droneOffset = player.direction === "right" ? -35 : 35;
+                    player.drone.targetX = player.x + droneOffset;
+                    player.drone.targetY = player.y - 15 + Math.sin(globalTimer / 10) * 4;
+                    player.drone.x += (player.drone.targetX - player.drone.x) * 0.15;
+                    player.drone.y += (player.drone.targetY - player.drone.y) * 0.15;
+
+                    let targetVx = 0;
+                    if (keys["ArrowLeft"] || keys["KeyA"] || touchKeys.left) targetVx = -player.speed;
+                    else if (keys["ArrowRight"] || keys["KeyD"] || touchKeys.right) targetVx = player.speed;
+                    
+                    if (targetVx !== 0) {
+                        player.vx = player.vx * 0.55 + targetVx * 0.45;
+                        player.direction = targetVx > 0 ? "right" : "left";
+                    } else {
+                        player.vx *= 0.70;
+                    }
+
+                    player.vy += 0.7; player.x += player.vx; player.y += player.vy;
+                    if (player.y >= 330 - player.height) { player.y = 330 - player.height; player.vy = 0; player.jumpCount = 0; }
+                    if (player.x < 0) player.x = 0;
+                    if (player.x > canvas.width - player.width) player.x = canvas.width - player.width;
+
+                    player.shadows.push({x: player.x, y: player.y});
+                    if (player.shadows.length > 7) player.shadows.shift();
+
+                    if (player.isAttacking) { player.attackTimer--; if (player.attackTimer <= 0) player.isAttacking = false; }
+                    if (player.isFiringBeam) { player.beamTimer--; if (player.beamTimer <= 0) player.isFiringBeam = false; }
+
+                    for(let i = playerBeams.length - 1; i >= 0; i--) {
+                        playerBeams[i].x += playerBeams[i].vx; playerBeams[i].pulse += 0.8;
+                        if(playerBeams[i].x < -150 || playerBeams[i].x > canvas.width + 150) playerBeams.splice(i, 1);
+                    }
+
+                    if (combo > 0 && timeStopTimer <= 0) {
+                        let decay = 1 - (buffs.C_TIME * 0.008);
+                        comboTimer -= Math.max(0.4, decay);
+                        if (comboTimer <= 0) { combo = 0; comboEl.innerText = combo; updateRank(); }
+                    }
+
+                    if (currentPhase === 1 && phaseKills >= killsNeeded) {
+                        currentPhase = 2; phaseKills = 0; phaseTitleEl.innerText = "PHASE 2";
+                        popNumber(canvas.width/2, 180, "PHASE 2 OVERDRIVE", "#00f0ff", true);
+                    }
+                    else if (currentPhase === 2 && phaseKills >= killsNeeded && !bossSpawned) {
+                        currentPhase = 3; bossSpawned = true; phaseTitleEl.innerText = "FINAL PHASE";
+                        let bossHp = (1500 + selectedStars * 500) * getModeHpMultiplier();
+                        boss = { x: 720, y: 100, width: 140, height: 170, hp: bossHp, maxHp: bossHp, moveDir: 1, attackCooldown: 35, ultTimer: 240 };
+                        popNumber(canvas.width/2, 180, "WARN!! BOSS DETECTED", "#ff0055", true);
+                    }
+
+                    if (timeStopTimer <= 0 && currentPhase < 3) {
+                        let spawnChance = 0.03 + (selectedStars * 0.01);
+                        if (Math.random() < spawnChance) spawnSingleEnemy();
+                    }
+
+                    // 敵処理
+                    for (let i = enemies.length - 1; i >= 0; i--) {
+                        let e = enemies[i];
+                        if (timeStopTimer <= 0) {
+                            e.x -= e.speedX;
+                            if (e.pattern === "DROP") { e.y += e.speedY; if(e.y >= 282) { e.y = 282; e.pattern = "STRAIGHT"; } }
+                            else if (e.pattern === "FLOAT") { e.y += Math.sin((globalTimer + e.seed) / 8) * 3.5; }
+                        }
+
+                        // [BUG: CHAOS] メリット: クリティカル発生確率加算
+                        let totalCritChance = buffs.CRIT + (bugCounts.CHAOS * 35);
+                        let isCrit = Math.random() * 100 < totalCritChance;
+                        
+                        // [BUG: ECLIPSE] メリット: 攻撃威力1枚ごとに+50%上乗せ
+                        let eclipseDmgMult = 1 + (bugCounts.ECLIPSE * 0.50);
+                        let dmgMult = (1 + combo * 0.04) * (1 + buffs.ATK / 100) * (isCrit ? 2.0 : 1.0) * eclipseDmgMult;
+
+                        if (player.isAttacking) {
+                            let ax = player.direction === "right" ? player.x + player.width : player.x - 115;
+                            if (ax < e.x + e.width && ax + 115 > e.x && player.y < e.y + e.height && player.y + player.height > e.y) {
+                                let dmg = Math.floor(25 * dmgMult); 
+                                e.hp -= dmg; statTotalDamage += dmg;
+                                createParticles(e.x + e.width/2, e.y + e.height/2, "#ff0055", 10, 4, 6);
+                                popNumber(e.x, e.y, isCrit ? `CRIT ${dmg}!` : `${dmg}!`, "#ff0055", true);
+                                
+                                if(e.hp <= 0) {
+                                    if(buffs.REGEN > 0) player.energy = Math.min(player.maxEnergy, player.energy + buffs.REGEN * 0.2);
+                                    enemies.splice(i, 1); phaseKills++; score++; combo++; comboTimer = MAX_COMBO_TIMER;
+                                }
+                                scoreEl.innerText = score; comboEl.innerText = combo; updateRank();
+                                screenShake = 14; hitStopTimer = 3; continue;
+                            }
+                        }
+
+                        for(let j = playerBeams.length - 1; j >= 0; j--) {
+                            let b = playerBeams[j];
+                            if (b.x < e.x + e.width && b.x + b.width > e.x && b.y < e.y + e.height && b.y + b.height > e.y) {
+                                let basePower = b.isDroneLaser ? 12 : 75;
+                                let dmg = Math.floor(basePower * dmgMult);
+                                e.hp -= dmg; statTotalDamage += dmg;
+                                createParticles(e.x + e.width/2, e.y + e.height/2, b.isDroneLaser ? "#00f0ff" : "#ffcc00", b.isDroneLaser ? 8 : 20, 4, 7);
+                                popNumber(e.x, e.y, `${dmg}`, b.isDroneLaser ? "#00f0ff" : "#ffd700", !b.isDroneLaser);
+                                if (b.isDroneLaser) playerBeams.splice(j, 1);
+                                if(e.hp <= 0) {
+                                    if(buffs.REGEN > 0) player.energy = Math.min(player.maxEnergy, player.energy + buffs.REGEN * 0.1);
+                                    enemies.splice(i, 1); phaseKills++; score++; combo++; comboTimer = MAX_COMBO_TIMER;
+                                }
+                                scoreEl.innerText = score; comboEl.innerText = combo; updateRank();
+                                screenShake = b.isDroneLaser ? 8 : 16; break;
+                            }
+                        }
+                        if (!enemies[i]) continue;
+
+                        if (e.x < player.x + player.width && e.x + e.width > player.x && e.y < player.y + player.height && e.y + e.height > player.y) {
+                            let dmgAmt = 15;
+                            if (e.pattern === "APOCALYPSE") dmgAmt = 65;
+                            else if (e.pattern === "FORTRESS") dmgAmt = 45;
+                            else if (e.pattern === "HEAVY" || e.pattern === "HEAVY_V2") dmgAmt = 35;
+                            
+                            processPlayerDamage(dmgAmt, e.x); enemies.splice(i, 1);
+                        }
+                        if (e.x < -60) enemies.splice(i, 1);
+                    }
+
+                    // ボス制御
+                    if (boss) {
+                        if (timeStopTimer <= 0) { 
+                            boss.y += boss.moveDir * 2.2;
+                            if (boss.y > 140 || boss.y < 30) boss.moveDir *= -1;
+                            boss.attackCooldown--;
+                            if(boss.attackCooldown <= 0) {
+                                enemies.push({ x: boss.x, y: boss.y + 75, width: 22, height: 22, speedX: 5.5, speedY: 0, pattern: "FLOAT", hp: 1, maxHp: 1, seed: Math.random()*50 });
+                                boss.attackCooldown = 45;
+                            }
+
+                            // [BUG: CHAOS] のデメリット適用: 1枚ごとに大技までの残り周期が35%加速（最短で約2.5秒周期へ）
+                            let cyclePenalty = Math.max(0.3, 1 - (bugCounts.CHAOS * 0.35));
+                            let cycleSpeed = Math.floor(240 * cyclePenalty);
+                            
+                            boss.ultTimer--;
+                            if (boss.ultTimer <= 0) {
+                                boss.ultTimer = cycleSpeed; 
+                                bossUltimateFlashTimer = 10; 
+                                screenShake = 45; hitStopTimer = 8;
+                                
+                                let pctDmg = Math.max(1, Math.floor(player.hp * 0.20));
+                                player.hp -= pctDmg;
+                                popNumber(player.x, player.y - 20, `CHRONO-BURST [20%] -${pctDmg}`, "#bc00ff", true);
+                                createParticles(player.x, player.y, "#bc00ff", 35, 5, 12);
+                                
+                                if (player.hp <= 0) {
+                                    player.hp = 0; gameState = "GAMEOVER"; gameOverTimer = 0;
+                                    createParticles(player.x, player.y, "#ff0022", 60, 8, 14);
+                                }
+                            }
+                        }
+
+                        let totalCritChance = buffs.CRIT + (bugCounts.CHAOS * 35);
+                        let isCrit = Math.random() * 100 < totalCritChance;
+                        let eclipseDmgMult = 1 + (bugCounts.ECLIPSE * 0.50);
+                        let currentMult = (1 + combo * 0.04) * (1 + buffs.ATK / 100) * (isCrit ? 2.0 : 1.0) * eclipseDmgMult;
+
+                        if (player.isAttacking) {
+                            let ax = player.direction === "right" ? player.x + player.width : player.x - 115;
+                            if (ax < boss.x + boss.width && ax + 115 > boss.x && player.y < boss.y + boss.height && player.y + player.height > boss.y) {
+                                let totalDmg = Math.floor(6 * currentMult); boss.hp -= totalDmg;
+                                statTotalDamage += totalDmg; 
+                                popNumber(boss.x + Math.random()*40, player.y + 10, `-${totalDmg}`, "#ff0055", isCrit);
+                                createParticles(boss.x, player.y + 20, "#ff0055", 6, 3, 7);
+                                combo++; comboTimer = MAX_COMBO_TIMER; comboEl.innerText = combo; updateRank();
+                            }
+                        }
+
+                        for(let j = playerBeams.length - 1; j >= 0; j--) {
+                            let b = playerBeams[j];
+                            if (b.x < boss.x + boss.width && b.x + b.width > boss.x && b.y < boss.y + boss.height && b.y + b.height > boss.y) {
+                                if (!b.isDroneLaser && b.hasHitBoss) continue; 
+                                let basePower = b.isDroneLaser ? 7 : 40;
+                                let totalDmg = Math.floor(basePower * currentMult); boss.hp -= totalDmg;
+                                statTotalDamage += totalDmg; 
+                                popNumber(boss.x + 30, b.y - 15, `-${totalDmg}`, b.isDroneLaser ? "#00f0ff" : "#ffd700", true);
+                                if (b.isDroneLaser) playerBeams.splice(j, 1); else b.hasHitBoss = true; 
+                                combo += b.isDroneLaser ? 1 : 4; comboTimer = MAX_COMBO_TIMER; comboEl.innerText = combo; updateRank();
+                                break;
+                            }
+                        }
+                        
+                        if (boss.hp <= 0) { 
+                            statClearTimeText = ((Date.now() - statStartTime) / 1000).toFixed(1);
+                            let currentMax = unlockedStars[gameMode] || 1;
+                            
+                            if (selectedStars === currentMax && currentMax < 5) {
+                                unlockedStars[gameMode] = currentMax + 1;
+                            }
+                            if (gameMode === "NORMAL" && selectedStars === 5) {
+                                isLabUnlocked = true;
+                            }
+                            generateRewards(); 
+                            gameState = "CLEAR"; 
+                        }
+                    }
+                }
+
+                for(let i = numbers.length - 1; i >= 0; i--) { numbers[i].y += numbers[i].vy; numbers[i].life--; if(numbers[i].life <= 0) numbers.splice(i, 1); }
+                for(let i = particles.length - 1; i >= 0; i--) { particles[i].x += particles[i].vx; particles[i].y += particles[i].vy; particles[i].life--; if(particles[i].life <= 0) particles.splice(i, 1); }
+            }
+
+            ctx.save();
+            if (screenShake > 0 && (gameState === "PLAYING" || gameState === "GAMEOVER")) ctx.translate((Math.random() - 0.5) * screenShake, (Math.random() - 0.5) * screenShake);
+            render(); 
+            ctx.restore();
+            requestAnimationFrame(loop);
+        }
+
+        function processPlayerDamage(amount, sourceX) {
+            let reduction = buffs.SHIELD / 100;
+            
+            // [BUG: ECLIPSE] デメリット適用: 1枚につき被ダメージが+50%増加
+            let eclipseIncomingMult = 1 + (bugCounts.ECLIPSE * 0.50);
+            let finalAmount = Math.max(1, Math.floor(amount * (1 - reduction) * eclipseIncomingMult));
+
+            player.hp -= finalAmount; screenShake = 25; hitStopTimer = 6;
+            popNumber(player.x, player.y, `-${finalAmount}`, "#ff0000", true);
+            createParticles(player.x + player.width/2, player.y + player.height/2, "#ff0000", 15, 4, 9);
+            player.vx = player.x < sourceX ? -11 : 11;
+            
+            if (player.hp <= 0) {
+                player.hp = 0; gameState = "GAMEOVER"; gameOverTimer = 0; screenShake = 60;
+                createParticles(player.x, player.y, "#ff0022", 60, 8, 14);
+                createParticles(player.x, player.y, "#ffffff", 30, 4, 18);
+            }
+        }
+
+        function render() {
+            if (beamFlashTimer > 0 && gameState === "PLAYING") {
+                ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            } else if (bossUltimateFlashTimer > 0 && gameState === "PLAYING") {
+                ctx.fillStyle = "#bc00ff"; ctx.fillRect(0, 0, canvas.width, canvas.height); 
+            } else {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+            }
+            
+            let isStopped = timeStopTimer > 0;
+            let gridPulse = Math.abs(Math.sin(globalTimer / 25)) * 0.04;
+            ctx.strokeStyle = isStopped ? `rgba(187, 0, 255, 0.15)` : `rgba(0, 240, 255, ${0.05 + gridPulse})`;
+            ctx.lineWidth = 1;
+            for(let i=0; i<canvas.width; i+=45) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, canvas.height); ctx.stroke(); }
+            for(let j=0; j<canvas.height; j+=45) { ctx.beginPath(); ctx.moveTo(0, j); ctx.lineTo(canvas.width, j); ctx.stroke(); }
+
+            ctx.fillStyle = "#020208"; ctx.fillRect(0, 330, canvas.width, 70);
+            ctx.lineWidth = 4; ctx.strokeStyle = isStopped ? "#bc00ff" : "#00f0ff";
+            ctx.beginPath(); ctx.moveTo(0, 330); ctx.lineTo(canvas.width, 330); ctx.stroke();
+
+            // 装備している呪いパネルの総数を算出
+            let activeBugsCount = bugCounts.ECLIPSE + bugCounts.OVERHEAT + bugCounts.PARALYSIS + bugCounts.CHAOS;
+
+            if (gameState === "TITLE") {
+                ctx.fillStyle = "rgba(2, 2, 8, 0.96)"; ctx.fillRect(20, 10, 910, 380);
+                ctx.strokeStyle = "#00f0ff"; ctx.lineWidth = 2; ctx.strokeRect(20, 10, 910, 380);
+                
+                ctx.fillStyle = "#00f0ff"; ctx.font = "900 25px 'Impact', sans-serif"; ctx.textAlign = "center";
+                ctx.fillText("Re:CHRONO - CORE PANEL DRIVE -", canvas.width/2, 38);
+
+                ctx.font = "bold 11px sans-serif"; ctx.fillStyle = "#7ff0ff";
+                ctx.fillText("◀ [A/D]:移動 | [W]:2段ジャンプ | [SPACE]:斬撃 | [X]:波動砲(消費55) | [C]:時空凍結(消費100) ▷", canvas.width/2, 62);
+
+                let modes = ["NORMAL", "EVOLUTION", "OVERDRIVE", "INFINITY"];
+                modes.forEach((m, idx) => {
+                    let btnColor = gameMode === m ? "#ffd700" : "#00f0ff";
+                    drawGlowButton(50 + idx * 220, 85, 200, 34, (gameMode === m ? "● " : "") + m, btnColor);
+                });
+
+                ctx.fillStyle = "#aaa"; ctx.font = "11px sans-serif"; ctx.fillText("▼ 作戦深度（各モードをクリアで上位☆が順次解禁）", canvas.width/2, 146);
+                let maxAllowed = unlockedStars[gameMode] || 1;
+                for(let s=1; s<=5; s++) {
+                    let isSel = (selectedStars === s);
+                    let label = "★" + s; let btnColor = "#444"; 
+                    if (s <= maxAllowed) { btnColor = isSel ? "#ff5500" : "#00f0ff"; } else { label = "🔒 ★" + s; }
+                    drawGlowButton(320 + (s-1) * 65, 160, 50, 30, label, btnColor);
+                }
+
+                drawGlowButton(canvas.width/2 - 260, 215, 240, 42, "⚔️ ミッション空間を展開", "#ff0055");
+                drawGlowButton(canvas.width/2 + 20,  215, 240, 42, `🎴 カスタムパネル (${playerDeck.length}/10)`, "#bc00ff");
+
+                if (isLabUnlocked) {
+                    drawGlowButton(canvas.width/2 - 180, 272, 360, 36, "🧪 闇の錬金ラボを展開（コア融合）", "#ffd700");
+                }
+
+                ctx.fillStyle = "rgba(0, 240, 255, 0.1)"; ctx.fillRect(50, 318, 850, 32);
+                ctx.fillStyle = "#00f0ff"; ctx.font = "11px sans-serif"; ctx.textAlign = "left";
+                ctx.fillText(`【倍率】 攻撃:+${buffs.ATK}% | 最大HP:+${buffs.HP} | エネ効率:+${buffs.E_GEN}% | コンボ猶予:+${buffs.C_TIME}% | クリティカル:+${buffs.CRIT}% ${activeBugsCount > 0 ? `⚠️[呪いバグ×${activeBugsCount}基検知]` : ''}`, 65, 338);
+            } 
+            else if (gameState === "DECK_VIEW") {
+                ctx.fillStyle = "rgba(4, 1, 9, 0.98)"; ctx.fillRect(20, 10, 910, 380);
+                ctx.strokeStyle = "#bc00ff"; ctx.lineWidth = 2; ctx.strokeRect(20, 10, 910, 380);
+
+                ctx.fillStyle = "#bc00ff"; ctx.font = "bold 20px sans-serif"; ctx.textAlign = "center";
+                ctx.fillText(`EQUIPPED CHIP SYSTEM PANEL (${playerDeck.length} / 10)`, canvas.width/2, 35);
+
+                for(let i=0; i<10; i++) {
+                    let row = Math.floor(i / 5); let col = i % 5;
+                    let slotX = 110 + col * 150; let slotY = 85 + row * 85;
+
+                    ctx.fillStyle = "rgba(255,255,255,0.03)"; ctx.strokeStyle = "rgba(187,0,255,0.2)";
+                    ctx.fillRect(slotX, slotY, 130, 70); ctx.strokeRect(slotX, slotY, 130, 70);
+
+                    if (playerDeck[i]) {
+                        let chip = playerDeck[i];
+                        if (chip.isBug) {
+                            ctx.strokeStyle = "#ff0055"; ctx.lineWidth = 2; ctx.strokeRect(slotX, slotY, 130, 70);
+                            ctx.fillStyle = "rgba(255,0,85,0.1)"; ctx.fillRect(slotX, slotY, 130, 70);
+                            ctx.fillStyle = "#ff0055";
+                        } else if (chip.isGold) {
+                            ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 2; ctx.strokeRect(slotX, slotY, 130, 70);
+                            ctx.fillStyle = "rgba(255,215,0,0.08)"; ctx.fillRect(slotX, slotY, 130, 70);
+                            ctx.fillStyle = "#ffd700";
+                        } else { ctx.fillStyle = "#00f0ff"; }
+                        
+                        ctx.font = "bold 11px sans-serif"; ctx.textAlign = "left";
+                        ctx.fillText(chip.name, slotX + 8, slotY + 20);
+                        ctx.fillStyle = "#fff"; ctx.font = "14px 'Impact', sans-serif";
+                        ctx.fillText(`+${chip.value}%`, slotX + 8, slotY + 38);
+                        
+                        // デメリットの簡易説明
+                        ctx.fillStyle = chip.isBug ? "#ffaaae" : "#888"; ctx.font = "8px sans-serif";
+                        ctx.fillText(chip.desc.split(":")[0], slotX + 8, slotY + 54);
+
+                        ctx.fillStyle = "rgba(255,0,85,0.2)"; ctx.fillRect(slotX + 105, slotY + 5, 18, 18);
+                        ctx.fillStyle = "#ff0055"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "center";
+                        ctx.fillText("X", slotX + 114, slotY + 17);
+                    }
+                }
+                drawGlowButton(canvas.width/2 - 100, 335, 200, 34, "ホーム画面へ戻る", "#00f0ff");
+            }
+            else if (gameState === "LAB_ROOM") {
+                ctx.fillStyle = "rgba(4, 4, 12, 0.99)"; ctx.fillRect(20, 10, 910, 380);
+                ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 2; ctx.strokeRect(20, 10, 910, 380);
+
+                ctx.fillStyle = "#ffd700"; ctx.font = "900 20px sans-serif"; ctx.textAlign = "center";
+                ctx.fillText("🧪 QUANTUM FUSION LAB - 闇の錬金ラボ -", canvas.width/2, 35);
+                
+                ctx.fillStyle = labNoticeColor; ctx.font = "bold 13px sans-serif";
+                ctx.fillText(labNoticeText, canvas.width/2, 60);
+
+                for(let i=0; i<10; i++) {
+                    let row = Math.floor(i / 5); let col = i % 5;
+                    let slotX = 110 + col * 150; let slotY = 85 + row * 85;
+
+                    let isSel1 = (labSelectedIdx1 === i);
+                    let isSel2 = (labSelectedIdx2 === i);
+
+                    ctx.fillStyle = "rgba(255,255,255,0.02)"; 
+                    ctx.strokeStyle = isSel1 ? "#00f0ff" : (isSel2 ? "#ffcc00" : "rgba(255,215,0,0.15)");
+                    ctx.lineWidth = (isSel1 || isSel2) ? 3 : 1;
+                    ctx.fillRect(slotX, slotY, 130, 70); ctx.strokeRect(slotX, slotY, 130, 70);
+
+                    if (playerDeck[i]) {
+                        let chip = playerDeck[i];
+                        ctx.fillStyle = chip.isBug ? "#ff0055" : (chip.isGold ? "#ffd700" : "#00f0ff");
+                        ctx.font = "bold 11px sans-serif"; ctx.textAlign = "left";
+                        ctx.fillText(chip.name, slotX + 8, slotY + 22);
+                        ctx.fillStyle = "#fff"; ctx.font = "14px 'Impact', sans-serif";
+                        ctx.fillText(`+${chip.value}%`, slotX + 8, slotY + 42);
+                        
+                        ctx.fillStyle = chip.isBug ? "#ff8894" : "#888"; ctx.font = "8px sans-serif";
+                        ctx.fillText(chip.desc.split(":")[0], slotX + 8, slotY + 56);
+
+                        if(isSel1) { ctx.fillStyle = "#00f0ff"; ctx.font = "bold 10px sans-serif"; ctx.fillText("BASE 1", slotX + 85, slotY + 16); }
+                        if(isSel2) { ctx.fillStyle = "#ffcc00"; ctx.font = "bold 10px sans-serif"; ctx.fillText("BASE 2", slotX + 85, slotY + 16); }
+                    } else {
+                        ctx.fillStyle = "#333"; ctx.font = "11px sans-serif"; ctx.textAlign = "center";
+                        ctx.fillText("[ EMPTY ]", slotX + 65, slotY + 40);
+                    }
+                }
+                ctx.lineWidth = 1;
+                drawGlowButton(canvas.width/2 - 220, 340, 200, 34, "ラボを閉じる", "#888");
+                drawGlowButton(canvas.width/2 + 20,  340, 200, 34, "⚡ コアを量子融合する", "#ffd700");
+                
+                ctx.fillStyle = "#aaa"; ctx.font = "11px sans-serif"; ctx.textAlign = "center";
+                ctx.fillText("※同種コア同士のみ融合可能。20%の確率で[BUG呪いコア]4種（出力1.6倍＆重いデバフ）に異変変異", canvas.width/2, 275);
+            }
+            else if (gameState === "REWARD") {
+                ctx.fillStyle = "rgba(1, 4, 3, 0.97)"; ctx.fillRect(40, 10, 870, 380);
+                ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 3; ctx.strokeRect(40, 10, 870, 380);
+
+                ctx.fillStyle = "#ffd700"; ctx.font = "bold 22px sans-serif"; ctx.textAlign = "center";
+                ctx.fillText("ドロップコア解析完了！ インストールするチップを選択", canvas.width/2, 45);
+
+                rewardOptions.forEach((opt, idx) => {
+                    let rx = 100 + idx * 270; let ry = 110;
+                    if (opt.isGold) {
+                        ctx.fillStyle = "rgba(255, 215, 0, 0.15)"; ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 3;
+                    } else {
+                        ctx.fillStyle = "rgba(0, 240, 255, 0.05)"; ctx.strokeStyle = "#00f0ff"; ctx.lineWidth = 1.5;
+                    }
+                    ctx.fillRect(rx, ry, 230, 150); ctx.strokeRect(rx, ry, 230, 150);
+
+                    if (opt.isGold) {
+                        ctx.fillStyle = "#ffd700"; ctx.font = "900 12px sans-serif"; ctx.textAlign = "center";
+                        ctx.fillText("★ LEGENDARY CHIP ★", rx + 115, ry + 25);
+                    }
+                    ctx.fillStyle = "#fff"; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "center";
+                    ctx.fillText(opt.name, rx + 115, ry + 55);
+                    ctx.fillStyle = opt.isGold ? "#ffd700" : "#ffcc00"; ctx.font = "bold 26px 'Impact', sans-serif";
+                    ctx.fillText(`+${opt.value}%`, rx + 115, ry + 95);
+                    ctx.fillStyle = "#aaa"; ctx.font = "10px sans-serif";
+                    ctx.fillText(opt.desc, rx + 115, ry + 125);
+                });
+                drawGlowButton(canvas.width/2 - 100, 310, 200, 35, "破棄して戻る", "#888");
+            }
+            else if (gameState === "EXCHANGING") {
+                playerDeck.forEach((chip, idx) => {
+                    let row = Math.floor(i / 5); let col = i % 5;
+                    let slotX = 110 + col * 150; let slotY = 110 + row * 85;
+                    activeButtons.push({
+                        x: slotX, y: slotY, w: 130, h: 70,
+                        onClick: () => {
+                            playerDeck[idx] = temporarySelectedChip;
+                            temporarySelectedChip = null;
+                            updateDeckBuffs();
+                            gameState = "TITLE";
+                        }
+                    });
+                });
+                activeButtons.push({ x: canvas.width/2 - 100, y: 320, w: 200, h: 35, onClick: () => { temporarySelectedChip = null; gameState = "TITLE"; } });
+            }
+            else if (gameState === "CLEAR") {
+                ctx.fillStyle = "rgba(1, 8, 3, 0.95)"; ctx.fillRect(60, 40, 830, 320);
+                ctx.strokeStyle = "#00f0ff"; ctx.lineWidth = 3; ctx.strokeRect(60, 40, 830, 320);
+
+                ctx.fillStyle = "#ffd700"; ctx.font = "900 38px 'Impact', sans-serif"; ctx.textAlign = "center";
+                ctx.fillText("MISSION CLEAR !!", canvas.width/2, 100);
+
+                ctx.fillStyle = "#ffffff"; ctx.font = "bold 16px sans-serif";
+                ctx.fillText(`クリア作戦時間:   ${statClearTimeText} 秒`, canvas.width/2, 155);
+                ctx.fillText(`総与ダメージ量:   ${statTotalDamage} PT`, canvas.width/2, 190);
+                ctx.fillText(`セッション最大コンボ:   ${maxComboInSession} COMBO`, canvas.width/2, 225);
+
+                let nextMax = unlockedStars[gameMode] || 1;
+                if(gameMode === "NORMAL" && selectedStars === 5 && !isLabUnlocked) {
+                    ctx.fillStyle = "#ffd700"; ctx.font = "bold 14px sans-serif";
+                    ctx.fillText(`🎉 特殊能力システム【闇の錬金ラボ（コア融合）】が開放されました！`, canvas.width/2, 265);
+                } else if(nextMax > selectedStars) {
+                    ctx.fillStyle = "#00f0ff"; ctx.font = "bold 13px sans-serif";
+                    ctx.fillText(`🎉 新たな作戦深度 [ ★${nextMax} ] がアンロックされました！`, canvas.width/2, 265);
+                }
+
+                drawGlowButton(canvas.width/2 - 110, 300, 220, 42, "報酬チップ解析へ進む ➔", "#ffd700");
+            }
+            else if (gameState === "PLAYING" || gameState === "GAMEOVER") {
+                if (combo > 0 && gameState === "PLAYING") {
+                    ctx.save(); ctx.strokeStyle = "#ffcc00"; ctx.lineWidth = 3;
+                    ctx.beginPath(); ctx.arc(canvas.width/2, 45, 18, -Math.PI/2, (-Math.PI/2) + (Math.PI*2)*(comboTimer/MAX_COMBO_TIMER)); ctx.stroke();
+                    ctx.fillStyle = "#ffcc00"; ctx.font = "bold 13px 'Impact', sans-serif"; ctx.textAlign = "center";
+                    ctx.fillText(combo, canvas.width/2, 49); ctx.restore();
+                    if(combo > maxComboInSession) maxComboInSession = combo;
+                }
+
+                if (gameState === "PLAYING") {
+                    player.shadows.forEach((sh, idx) => {
+                        ctx.fillStyle = `rgba(0, 240, 255, ${idx * 0.045})`; ctx.fillRect(sh.x, sh.y, player.width, player.height);
+                    });
+                    ctx.fillStyle = "#06060f"; ctx.fillRect(player.x, player.y, player.width, player.height);
+                    ctx.strokeStyle = "#00f0ff"; ctx.lineWidth = 2.5; ctx.strokeRect(player.x, player.y, player.width, player.height);
+
+                    if (player.isAttacking) {
+                        ctx.save(); ctx.shadowColor = "#fff"; ctx.shadowBlur = 14;
+                        let slashGrad = ctx.createLinearGradient(player.x, player.y, player.x + (player.direction === "right" ? 115 : -115), player.y);
+                        slashGrad.addColorStop(0, "#ffffff"); slashGrad.addColorStop(1, "rgba(0,0,0,0)");
+                        ctx.fillStyle = slashGrad; ctx.beginPath();
+                        if(player.direction === "right") { ctx.moveTo(player.x + player.width, player.y - 18); ctx.lineTo(player.x + player.width + 115, player.y + player.height/2); ctx.lineTo(player.x + player.width, player.y + player.height + 18); }
+                        else { ctx.moveTo(player.x, player.y - 18); ctx.lineTo(player.x - 115, player.y + player.height/2); ctx.lineTo(player.x, player.y + player.height + 18); }
+                        ctx.closePath(); ctx.fill(); ctx.restore();
+                    }
+
+                    ctx.fillStyle = "rgba(0,0,0,0.65)"; ctx.fillRect(20, 45, 180, 22);
+                    ctx.fillStyle = "#ff0055"; ctx.fillRect(22, 47, 176 * (player.hp / player.maxHp), 8);
+                    ctx.fillStyle = "#ffd700"; ctx.fillRect(22, 57, 176 * (player.energy / 100), 6);
+                }
+
+                playerBeams.forEach(b => {
+                    ctx.save();
+                    if(b.isDroneLaser) {
+                        ctx.shadowColor = "#00f0ff"; ctx.shadowBlur = 10; ctx.fillStyle = "#ffffff"; ctx.fillRect(b.x, b.y, b.width, b.height);
+                    } else {
+                        ctx.globalCompositeOperation = "screen"; ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 30;
+                        ctx.fillStyle = "rgba(255, 170, 0, 0.4)"; ctx.fillRect(b.x, b.y - 6, b.width, b.height + 12);
+                        ctx.fillStyle = "#ffffff"; ctx.fillRect(b.x, b.y, b.width, b.height);
+                    }
+                    ctx.restore();
+                });
+
+                enemies.forEach(e => {
+                    let fColor = "#0a0307"; let sColor = "#ff0055";
+                    if (isStopped || gameState === "GAMEOVER") {
+                        fColor = "#111116"; sColor = "#555";
+                    } else if (e.pattern === "APOCALYPSE") {
+                        fColor = "#221a00"; sColor = "#ffd700"; 
+                    } else if (e.pattern === "FORTRESS") {
+                        fColor = "#1f0c02"; sColor = "#ff6a00"; 
+                    } else if (e.pattern === "HEAVY_V2") {
+                        fColor = "#11021c"; sColor = "#b300ff"; 
+                    } else if (e.pattern === "HEAVY") {
+                        fColor = "#160512"; sColor = "#ff00a2"; 
+                    }
+
+                    ctx.fillStyle = fColor; ctx.strokeStyle = sColor;
+                    ctx.lineWidth = (e.pattern === "APOCALYPSE" || e.pattern === "FORTRESS") ? 4 : (e.pattern === "HEAVY" || e.pattern === "HEAVY_V2" ? 3 : 2);
+                    ctx.fillRect(e.x, e.y, e.width, e.height);
+                    ctx.strokeRect(e.x, e.y, e.width, e.height);
+
+                    if (["HEAVY", "HEAVY_V2", "FORTRESS", "APOCALYPSE"].includes(e.pattern) && e.hp > 0 && gameState === "PLAYING") {
+                        ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(e.x - 5, e.y - 10, e.width + 10, 4);
+                        ctx.fillStyle = sColor; ctx.fillRect(e.x - 5, e.y - 10, (e.width + 10) * (e.hp / e.maxHp), 4);
+                    }
+                });
+
+                if (boss) {
+                    ctx.save();
+                    ctx.fillStyle = "#040108"; 
+                    if (boss.ultTimer < 20 && Math.floor(globalTimer / 3) % 2 === 0 && !isStopped) {
+                        ctx.fillStyle = "rgba(255, 0, 0, 0.6)";
+                    }
+                    ctx.strokeStyle = "#ff0055"; ctx.lineWidth = 4;
+                    ctx.fillRect(boss.x, boss.y, boss.width, boss.height); ctx.strokeRect(boss.x, boss.y, boss.width, boss.height);
+                    ctx.fillStyle = "#ff0055"; ctx.fillRect(boss.x - 15, boss.y - 20, (boss.width + 30) * (boss.hp / boss.maxHp), 8);
+                    
+                    if(gameState === "PLAYING") {
+                        ctx.fillStyle = "#bc00ff"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
+                        ctx.fillText(`CHRONO-BURST: ${(boss.ultTimer / 60).toFixed(1)}s ${bugCounts.CHAOS > 0 ? '⚡次元加速!!' : ''}`, boss.x + boss.width/2, boss.y - 28);
+                    }
+                    ctx.restore();
+                }
+
+                numbers.forEach(n => { ctx.fillStyle = n.color; ctx.font = "italic bold 16px sans-serif"; ctx.fillText(n.text, n.x, n.y); });
+                particles.forEach(p => { ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, p.size, p.size); });
+
+                if (gameState === "PLAYING") {
+                    if (slashGlitchTimer > 0) {
+                        let w = canvas.width;
+                        for (let i = 0; i < canvas.height; i += 30) {
+                            let shiftX = (Math.random() - 0.5) * 45;
+                            ctx.drawImage(canvas, 0, i, w, 30, shiftX, i, w, 30);
+                        }
+                    }
+                    if (isStopped) {
+                        let w = canvas.width;
+                        for (let i = 0; i < canvas.height; i += 8) {
+                            let shiftX = Math.sin((globalTimer + i) * 0.1) * 7;
+                            ctx.drawImage(canvas, 0, i, w, 8, shiftX, i, w, 8);
+                        }
+                    }
+                }
+
+                if (gameState === "GAMEOVER") {
+                    gameOverTimer++;
+                    if (gameOverTimer >= 25) {
+                        ctx.fillStyle = `rgba(5, 1, 3, 0.85)`; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        ctx.textAlign = "center"; ctx.font = "900 48px 'Impact', sans-serif";
+                        ctx.fillStyle = "#ff0055"; ctx.fillText("TIMELINE COLLAPSED", canvas.width/2, canvas.height/2 - 20);
+                        ctx.fillStyle = "#888"; ctx.font = "13px sans-serif";
+                        ctx.fillText(`戦績スコア: ${score} KILLS | 到達フェーズ: PHASE ${currentPhase}`, canvas.width/2, canvas.height/2 + 25);
+                    }
+                    if (gameOverTimer > 40) {
+                        drawGlowButton(canvas.width/2 - 110, 320, 220, 42, "RE-CHRONO (ホームへ戻る)", "#ff0055");
+                    }
+                }
+            }
+        }
+
+        function drawGlowButton(x, y, w, h, text, color) {
+            ctx.save(); ctx.fillStyle = "rgba(4, 4, 16, 0.9)"; ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.shadowColor = color; ctx.shadowBlur = 8;
+            ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h); ctx.shadowBlur = 0;
+            ctx.fillStyle = "#fff"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center";
+            ctx.fillText(text, x + w/2, y + h/2 + 4); ctx.restore();
+        }
+
+        loop();
+    </script>
+</body>
+</html>
